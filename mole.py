@@ -45,8 +45,11 @@ secret_key = b"^FStx,wl6NquAVRF@f%6\x00"  # 封包算法密钥
 key_len, head_len, serial_num = len(secret_key), 17, 0  # 密钥长度、包头长度、发送包序列号
 login_socket_num, game_socket_num, login_ip, login_port = 0, 0, 0, 0  # 摩尔主服务器通信号、游戏服务器通信号、IP、Port
 user_id, map_id, packet_index = 0, 0, 0  # 米米号、地图号、封包序号索引
-recv_buf = bytearray()  # 接收封包的数据缓冲区
-buf_index = 0  # 数据索引
+recv_buf = bytearray()  # 接收封包的数据缓冲区（当前 socket 的，指向 recv_bufs[socket_num]）
+buf_index = 0  # 数据索引（当前 socket 的，write_back 使用）
+recv_bufs: dict[int, bytearray] = {}  # 每个 socket 独立的接收缓冲，粘包/断包互不干扰
+buf_indexs: dict[int, int] = {}  # 每个 socket 独立的回写偏移
+stale_sockets: set[int] = set()  # 刷新游戏前的旧连接，收到的包直接忽略
 is_show_send, is_show_recv = True, True  # 显示send包、recv包
 lock = Lock()  # 发送锁
 pending_waits = []  # 等待中的请求
@@ -446,6 +449,13 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             action.setEnabled(action.text() == "主节点" or self.server != "官服")
 
     def refresh(self):
+        global login_socket_num, game_socket_num
+        if login_socket_num:
+            stale_sockets.add(login_socket_num)  # 旧连接拉黑：残留包不再解析、不再显示
+        login_socket_num = 0
+        game_socket_num = 0
+        recv_bufs.clear()
+        buf_indexs.clear()
         self.check_menu()
         self.ppl_thread.stop()
         set_upstream(server_dict[self.server].replace("$node", node_dict[self.node]))
@@ -2904,6 +2914,7 @@ def process_send_packet(socket_num, buf, length):
     if get_remote_info(socket_num) > 0 and raw_buf[:2] == b"\x00\x00" and len(raw_buf) > head_len:
         packet = Packet(raw_buf)
         if packet.cmd_id == 201:  # 登录包
+            stale_sockets.discard(socket_num)  # 只有新连接发登录包时才解除拉黑，避免旧心跳误解除
             login_socket_num = socket_num
             login_ip, login_port = get_ip_port(socket_num)
             user_id = packet.user_id
@@ -2937,7 +2948,11 @@ def process_recv_packet(socket_num, buf, length):
         can_fight_wjsy, can_fight_ssmy, is_equip_card, map_id
     if get_remote_info(socket_num) == 0:
         return
+    if socket_num in stale_sockets:  # 刷新游戏前遗留的旧连接，包直接丢弃
+        return
     raw_buf = ffi.buffer(buf, length)
+    recv_buf = recv_bufs.setdefault(socket_num, bytearray())
+    buf_index = buf_indexs.get(socket_num, 0)
     recv_buf.extend(raw_buf)
     if raw_buf[:2] == b"\x00\x00":  # 新包
         buf_index = 0
@@ -3364,7 +3379,7 @@ def process_recv_packet(socket_num, buf, length):
                             case 403 if is_running("摩摩怪"):  # 摩摩怪进入游戏失败
                                 window.mmg_stop()
                     # 处理后面的包
-                    recv_buf = recv_buf[packet_len:]
+                    del recv_buf[:packet_len]  # 原地删除，保持 recv_bufs 中的对象引用
                     buf_index += packet_len
                 else:
                     break
@@ -3384,7 +3399,7 @@ def process_recv_packet(socket_num, buf, length):
                             show_data(Show.RECV, socket_num, packet)  # 界面显示recv数据
                         if socket_num == game_socket_num and map_id == 21:
                             window.ppl_thread.bot.feed(packet.cmd_id, packet.body)
-                        recv_buf = recv_buf[packet_len:]
+                        del recv_buf[:packet_len]
                     else:
                         break
                 else:
@@ -3394,8 +3409,9 @@ def process_recv_packet(socket_num, buf, length):
                 if index == -1:
                     recv_buf.clear()
                 else:
-                    recv_buf = recv_buf[index:]  # 跳过非摩尔包
+                    del recv_buf[:index]  # 跳过非摩尔包
                 break
+    buf_indexs[socket_num] = buf_index
 
 
 if __name__ == "__main__":
