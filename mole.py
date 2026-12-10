@@ -142,10 +142,7 @@ cdn_prefixs = [
     "https://v4.gh-proxy.org/",
     "https://github.cnxiaobai.com/",
     "https://wget.la/",
-    "https://ghfast.top/",
-    "https://ghproxy.net/",
-    "https://github.boki.moe/",
-    "https://gh.ddlc.top/"
+    "https://ghproxy.net/"
 ]
 available_cdn_prefix = ""
 # Hook文件
