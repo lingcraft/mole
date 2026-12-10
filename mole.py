@@ -20,7 +20,6 @@ from enum import IntEnum, IntFlag, StrEnum
 from configparser import ConfigParser
 from os import environ
 from pathlib import Path
-from shutil import rmtree
 from tomllib import load, loads
 from urllib.parse import urlparse
 from requests import get
@@ -89,7 +88,7 @@ mlcs_non_material_sprites_types = {
 }
 mlcs_factors = (1000000, 1500000, 2000000, 2500000, 3000000, 4000000, 5000000)  # 经验上限计算因子
 # 元素骑士
-ysqs_max_floor, ysqs_attack, ysqs_energy = 0, 0, 0  # 无尽深渊最高层数、最低攻击力、体力值
+ysqs_max_floor, ysqs_attack, ysqs_energy, ysqs_max_energy, ysqs_potions_num = 0, 0, 0, 0, 0  # 无尽深渊最高层数、最低攻击力、体力值、最大体力值、体力药剂数量
 can_fight_wjsy, can_fight_ssmy, is_equip_card = False, False, True  # 能否挑战无尽深渊、莎士摩亚、是否装备卡牌
 ysqs_cards_dict, ysqs_material_cards_dict, ysqs_max_level_cards_dict = {}, {}, {}  # 元素可升级卡牌、材料卡牌、最高等级卡牌
 # 不可作为升级材料的卡牌类型：奥丁、汉青、洛基（5星及以下各形态）
@@ -702,7 +701,8 @@ class MainWindow(QMainWindow, Ui_MainWindow):
 
     def add_mrjl_tab(self):
         self.mrjl_tab = QWidget()
-        self.tabWidget.addTab(self.mrjl_tab, "每日奖励")
+        self.tabWidget.insertTab(0, self.mrjl_tab, "每日奖励")  # 插到第 1 项
+        self.tabWidget.setCurrentIndex(0)  # 与 addTab 行为一致：新建后切到该页
         self.reward_checkboxes: list[QCheckBox] = []
         self.reward_widgets: list[QWidget] = []
         self.reward_radio_group = QButtonGroup(self)
@@ -1234,9 +1234,11 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             "00000000000000231A0000000000000000",  # 领悟技能
             "00000000000000231E000000000000000000000000"  # 获取元素骑士信息
         ])
-        run_later_expect(self.ysqs_run, {0x231E: 1})
+        run_later_expect(self.ysqs_run, {0x231E: {"items": (0x198728,)}})
 
-    def ysqs_run(self):
+    def ysqs_run(self, potions_num: int):
+        global ysqs_potions_num
+        ysqs_potions_num = potions_num
         if (can_fight_wjsy and 10 <= datetime.now().hour < 13) or not (can_fight_wjsy and can_fight_ssmy):
             self.ysqs_fight((6, 0), (6, 0))
         else:
@@ -1262,6 +1264,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             ssmy_fight_times_round2 = ssmy_fight_times - ssmy_fight_times_round1 + ssmy_fight_times // 4  # 第2管体力莎士摩亚挑战次数，加1/4容错包
         # 选定关卡挑战次数计算
         remain_times = ysqs_energy // level_info["体力消耗"]  # 当前体力可挑战次数
+        max_fight_times = ysqs_max_energy // level_info["体力消耗"]  # 1管体力可挑战次数
         if can_fight_wjsy and 13 <= hour < 21 and wjsy_fight_times > 0:
             fight_times = 170 // level_info["体力消耗"]  # 打完无尽深渊、莎士摩亚后的选定关卡挑战次数
         elif can_fight_ssmy and 10 <= hour < 21 and ssmy_fight_times > 0:
@@ -1297,6 +1300,11 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             [
                 f"00000000000000{"231D" if is_equip_card else "2321"}0000000000000000{get_hex(level_info["ID"])}",  # 未装备卡牌时探索关卡
             ] * fight_times
+            +
+            [
+                "000000000000002319000000000000000000000000",  # 恢复体力
+                *[f"00000000000000{"231D" if is_equip_card else "2321"}0000000000000000{get_hex(level_info["ID"])}"] * max_fight_times,  # 未装备卡牌时探索关卡
+            ] * ysqs_potions_num
             +
             [
                 "000000000000002331000000000000000000000000",  # 每日任务奖励1
@@ -2944,7 +2952,7 @@ def process_recv_packet(socket_num, buf, length):
     global recv_buf, buf_index, can_get_lamu_info, super_lamu_id, lamus_num, lamus_dict, lamu_id, lamu_name, lamu_times, is_last_skill_success, \
         is_max_skill_success, super_lamu_value, super_lamu_level, mmg_game_id, mmg_energy, mmg_vigour, mmg_level, mmg_card, mmg_times, mmg_friends, \
         mmg_fight_friends, mmg_friends_num, mmg_friends_dict, mmg_query_page, mmg_boss_times_thresholds, mlcs_energy, mlcs_arena_times, \
-        mlcs_exp_times, mlcs_sprites_dict, ysqs_max_floor, ysqs_attack, ysqs_energy, ysqs_cards_dict, ysqs_material_cards_dict, \
+        mlcs_exp_times, mlcs_sprites_dict, ysqs_max_floor, ysqs_attack, ysqs_energy, ysqs_max_energy, ysqs_cards_dict, ysqs_material_cards_dict, \
         can_fight_wjsy, can_fight_ssmy, is_equip_card, map_id
     if get_remote_info(socket_num) == 0:
         return
@@ -3158,6 +3166,7 @@ def process_recv_packet(socket_num, buf, length):
                                 ysqs_cards_dict.clear()
                                 ysqs_material_cards_dict.clear()
                                 ysqs_energy = get_int(packet.body, 28)
+                                ysqs_max_energy = get_int(packet.body, 32)
                                 ysqs_attack = get_int(packet.body, 44)
                                 ysqs_max_floor = get_int(packet.body, 68)
                                 can_fight_wjsy = ysqs_max_floor >= 50 or ysqs_attack >= 7000  # 无尽深渊战力达标
