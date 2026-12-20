@@ -269,7 +269,7 @@ wheels = [
 
 [[package]]
 name = "mole"
-version = "1.14.6"
+version = "1.14.7"
 source = { virtual = "." }
 dependencies = [
     { name = "cffi" },
@@ -287,10 +287,10 @@ dependencies = [
 requires-dist = [
     { name = "cffi", specifier = "==2.1.1" },
     { name = "loguru", specifier = "==0.8.0" },
-    { name = "nuitka", specifier = "==4.4.2" },
+    { name = "nuitka", specifier = "==4.4.4" },
     { name = "packaging", specifier = "==26.4" },
     { name = "py3amf", specifier = "==0.9.1" },
-    { name = "pypinyin", specifier = "==0.55.0" },
+    { name = "pypinyin", specifier = "==0.56.0" },
     { name = "pyside6", specifier = "==6.12.1" },
     { name = "requests", specifier = "==2.34.2" },
     { name = "zstandard", specifier = "==0.26.0" },
@@ -298,9 +298,9 @@ requires-dist = [
 
 [[package]]
 name = "nuitka"
-version = "4.4.2"
+version = "4.4.4"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/61/1a/7c010283ba2ccfd37bcb2f5bd7b8efb1154af26e76bbf7d54458dccaaafd/nuitka-4.4.2.tar.gz", hash = "sha256:7abbdc0c97acafaa6ae6aa5c3342edb362b72247565c1c965c347a42cc222361", size = 5070679, upload-time = "2026-12-08T11:46:35.636Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f2/00/b1b9661c006976e88b393032a6b6e8a21ec564222eefb7cf8b875fc63c28/nuitka-4.4.4.tar.gz", hash = "sha256:9bd3f93943d96f2688a25a23879560c4aa0b95c9c4b8033f88f718669273c4e5", size = 5071664, upload-time = "2026-12-17T16:55:40.15Z" }
 
 [[package]]
 name = "packaging"
@@ -334,11 +334,11 @@ wheels = [
 
 [[package]]
 name = "pypinyin"
-version = "0.55.0"
+version = "0.56.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/b4/a4/784cf98c09e0dc22776b0d7d8a4a5b761218bcae4608c2416ce1e167c8af/pypinyin-0.55.0.tar.gz", hash = "sha256:b5711b3a0c6f76e67408ec6b2e3c4987a3a806b7c528076e7c7b86fcf0eaa66b", size = 839836, upload-time = "2025-07-20T12:01:50.657Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ea/26/85f263a1111ab9adda8ef9fe99f3046e7d4a3f6946d857600d3c02986b06/pypinyin-0.56.0.tar.gz", hash = "sha256:777702eddb51da64b32872c21690df48cbfbdacc1f0bb574881f589628e79a67", size = 859221, upload-time = "2026-12-20T13:36:16.119Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b9/7b/4cabc76fcc21c3c7d5c671d8783984d30ac9d3bb387c4ba784fca3cdfa3a/pypinyin-0.55.0-py2.py3-none-any.whl", hash = "sha256:d53b1e8ad2cdb815fb2cb604ed3123372f5a28c6f447571244aca36fc62a286f", size = 840203, upload-time = "2025-07-20T12:01:48.535Z" },
+    { url = "https://files.pythonhosted.org/packages/56/b3/22faa9366922669d356cb01edf1daae4d7bc8cdbe9738c4e3c8d6eb6bc03/pypinyin-0.56.0-py2.py3-none-any.whl", hash = "sha256:6b7d286e06e362ad8a099112e0b53ab0159fb9e6239940f50b27b2873eba24fa", size = 855311, upload-time = "2026-12-20T13:35:59.069Z" },
 ]
 
 [[package]]

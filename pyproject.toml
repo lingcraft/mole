@@ -1,20 +1,19 @@
 [project]
 name = "mole"
-version = "1.14.6"
+version = "1.14.7"
 description = """
-- 优化：元素骑士一键挑战开始时增加体力药剂数量查询，原本的每日第1遍的无尽深渊+莎士摩亚+选定关卡挑战完毕后，再自动使用体力药剂+挑战选定关卡，直到体力药剂用完
-- 优化：每日奖励的位置调整至首页
+- 新增：每日奖励增加“在线礼包、周末礼包”，超拉礼包名更正为“超拉每周礼包、星级礼包”
 """
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "pyside6==6.12.1",
     "cffi==2.1.1",
-    "nuitka==4.4.2",
+    "nuitka==4.4.4",
     "zstandard==0.26.0",
     "packaging==26.4",
     "py3amf==0.9.1",
-    "pypinyin==0.55.0",
+    "pypinyin==0.56.0",
     "requests==2.34.2",
     "loguru==0.8.0",
 ]
