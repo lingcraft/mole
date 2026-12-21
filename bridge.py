@@ -1,4 +1,5 @@
 from os import environ, walk
+from shutil import rmtree
 import copy
 import re
 import time
@@ -9,7 +10,7 @@ from threading import Thread, Lock
 from requests import Session
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from ctypes import wintypes, WinDLL, Structure, c_ulong, c_char_p, byref, sizeof, windll, get_last_error
+from ctypes import wintypes, WinDLL, Structure, c_ulong, c_char_p, c_void_p, byref, sizeof, windll, get_last_error, create_string_buffer, cast, POINTER
 from urllib.parse import urlparse, parse_qs
 from json import loads
 from loguru import logger
@@ -114,7 +115,7 @@ parallel_host = urlparse(parallel_base).netloc  # 平行服/版本服可见域�
 chunk_size: int = 4096  # 流式收发块大小（本地 swf 读取与官服透传共用，对齐官服原生加载的进度平滑）
 replace_resources = {"JDGoodsXmlData.xml"}  # 官服替换为平行服的资源
 merge_resources = {"MoleShop.xml"}  # 需额外并入平行服「新增」节点的 xml（官服/平行服内容不同，如 MoleShop.xml）；其余 append xml 仅在官服原始资源上应用 append 的增删改规则
-no_fallback_resources = {"Client.swf"}  # 不回退平行服的资源
+no_fallback_resources = {"Client.swf", "2021ment.swf", "2022ment.swf"}  # 不回退平行服的资源（登录公告页两服内容不同，官服空文件就应按官服失败处理）
 login_gate_host = "login.mole.61.com"  # 官服 Server.xml 的 MOUrl 指向的死域（80 端口秒拒）：登录的跨域策略与 ip.txt 都发往这里，由 dispatch 登录闸门本地秒回（内容复用 sock_policy）
 
 
@@ -310,49 +311,125 @@ def collect_mod_resource_names(only_xml: bool = False) -> set[str]:
     return names
 
 
-def clear_resource_cache(only_xml: bool = False) -> None:
-    """清除 WinINet 缓存中与 swf/append、swf/replace 下文件同名的 swf/xml 条目。
+class INTERNET_CACHE_ENTRY_INFOA(Structure):
+    _fields_ = [
+        ("dwStructSize", wintypes.DWORD),
+        ("lpszUrlPath", c_char_p),
+        ("lpszExtension", c_char_p),
+        ("dwLastModified", wintypes.DWORD),
+        ("dwLastAccess", wintypes.DWORD),
+        ("lpszLocalFileName", c_char_p),
+        ("dwLastSync", wintypes.DWORD),
+        ("dwSyncFlags", wintypes.DWORD),
+        ("dwEntryType", wintypes.DWORD),
+        ("dwMetaDataSize", wintypes.DWORD),
+        ("lpszMetaData", c_void_p),
+        ("dwExemptDelta", wintypes.DWORD),
+    ]
 
-    用途：更新本地 mod / 合并 xml（如「【官服】Server.xml」对应的 Server.xml）后，
-    避免 Flash 命中旧缓存导致改动不生效（读到的还是旧版资源）。
-    only_xml=True 只清 xml（启动时调用；swf 留给用户手动「清除缓存」）。
 
-    双保险：
-    ① DeleteUrlCacheEntryW 删缓存索引条目（URL 路径未知，用通配形态尽力尝试）；
-    ② 兜底扫描 INetCache\\IE 按文件名删除（含 [n] 重名变体，同 clear_ext_xml_cache 的做法）。"""
-    names = collect_mod_resource_names(only_xml)
-    if not names:
-        return
-    # ① 删 WinINet 索引条目（索引+文件一并清理；通配不支持时返回 FALSE，无副作用）
+mole_cache_hosts: set[str] = {official_host.lower(), parallel_host.lower(), login_gate_host.lower()}  # 允许清理 WinINet 缓存的摩尔 host（mole.py 会把 node_dict 其余节点补进来）
+
+
+def add_mole_cache_hosts(*hosts: str) -> None:
+    """登记需要清理缓存的摩尔节点 host（mole.py 启动时传入 node_dict 中的节点）。"""
+    mole_cache_hosts.update(h.strip().lower() for h in hosts if h and h.strip())
+
+
+def is_mole_host_url(url: bytes | str) -> bool:
+    """URL 的 host 是否在摩尔 host 白名单内（只清游戏自身缓存，不动其它站点的 WinINet 缓存）。"""
+    if isinstance(url, bytes):
+        url = url.decode("ascii", "ignore")
+    try:
+        host = (urlparse(url).hostname or "").lower()
+    except Exception:
+        return False
+    return host in mole_cache_hosts
+
+
+def clear_wininet_cache(exts: tuple[str, ...] = (".swf", ".xml")) -> None:
+    """按 URL 枚举 WinINet 索引条目，只清摩尔相关 host 下指定后缀的缓存（不限于 mod 同名资源）。"""
+    exts_b = tuple(e.encode("ascii") if isinstance(e, str) else e for e in exts)
+    urls: list[bytes] = []
     try:
         wininet = WinDLL("wininet", use_last_error=True)
-        delete_url_cache_entry_w = wininet.DeleteUrlCacheEntryW
-        delete_url_cache_entry_w.argtypes = [wintypes.LPCWSTR]  # 必须显式声明，否则 64 位下指针被截断
-        delete_url_cache_entry_w.restype = wintypes.BOOL
-        for n in names:
-            for host in {official_host, parallel_host}:
-                for url in (f"http://{host}/*/{n}", f"http://{host}/{n}"):
-                    try:
-                        delete_url_cache_entry_w(url)
-                    except Exception:
-                        pass
+        find_first = wininet.FindFirstUrlCacheEntryA
+        find_first.argtypes = [wintypes.LPCSTR, c_void_p, POINTER(wintypes.DWORD)]
+        find_first.restype = c_void_p
+        find_next = wininet.FindNextUrlCacheEntryA
+        find_next.argtypes = [c_void_p, c_void_p, POINTER(wintypes.DWORD)]
+        find_next.restype = wintypes.BOOL
+        find_close = wininet.FindCloseUrlCache
+        find_close.argtypes = [c_void_p]
+        find_close.restype = wintypes.BOOL
+        delete_entry = wininet.DeleteUrlCacheEntryA
+        delete_entry.argtypes = [wintypes.LPCSTR]
+        delete_entry.restype = wintypes.BOOL
     except Exception:
-        pass
-    # ② 兜底：按文件名删 INetCache\IE 下的缓存文件（含 Server[1].xml 这类重名变体）
-    try:
-        cache_root = Path(environ["localappdata"]) / "Microsoft" / "Windows" / "INetCache" / "IE"
-        if cache_root.is_dir():
-            targets = {n.lower() for n in names}
-            for root, _dirs, files in walk(cache_root):
-                for fn in files:
-                    m = re.fullmatch(r"(.+?)(\[\d+\])?(\.[a-z0-9]+)", fn.lower())
-                    if m and f"{m.group(1)}{m.group(3)}" in targets:
-                        try:
-                            (Path(root) / fn).unlink()
-                        except Exception:
-                            pass
-    except Exception:
-        pass
+        return
+    size = wintypes.DWORD(16384)
+    buf = create_string_buffer(size.value)
+    handle = find_first(None, buf, byref(size))
+    if not handle and get_last_error() == 122:  # ERROR_INSUFFICIENT_BUFFER
+        buf = create_string_buffer(size.value)
+        handle = find_first(None, buf, byref(size))
+    if handle:
+        try:
+            while handle:
+                entry = cast(buf, POINTER(INTERNET_CACHE_ENTRY_INFOA)).contents
+                url = entry.lpszUrlPath or b""
+                if is_mole_host_url(url) and url.split(b"?", 1)[0].lower().endswith(exts_b):
+                    urls.append(url)
+                size = wintypes.DWORD(len(buf))
+                if not find_next(handle, buf, byref(size)):
+                    if get_last_error() == 122:
+                        buf = create_string_buffer(size.value)
+                        if find_next(handle, buf, byref(size)):
+                            continue
+                    break
+        finally:
+            find_close(handle)
+    for url in urls:
+        try:
+            delete_entry(url)
+        except Exception:
+            pass
+
+
+def clear_fallback_cache() -> None:
+    """清空 %APPDATA%/mole/cache 回退缓存目录。
+
+    该目录只存放 serve_resource 在官服资源为空/失败时从平行服取回并落盘的回退副本
+    （镜像 URL 路径，含 swf/xml 及未完成的 .part 文件）。serve_resource 命中缓存就直接返回、
+    不再回源，所以残留旧文件会被永久固定为旧版本资源；且缓存内容来自平行服，官服后续修复也不会更新。
+    整个目录都是可重建的派生缓存，直接整目录删除即可，下次请求会重新获取。"""
+    rmtree(cache_dir, ignore_errors=True)
+
+
+def clear_resource_cache(only_xml: bool = False) -> None:
+    """清除 Flash 缓存：
+    ① 按 URL 枚举 WinINet 索引条目，删除全部 .swf/.xml 缓存（不限 mod 同名）；
+    ② 兜底扫描 INetCache\\IE 按文件名删除，只清理 swf/append、swf/replace 同名资源（含 [n] 重名变体）；
+    ③ 清理 %APPDATA%/mole/cache 回退缓存里的 no_fallback_resources 及代码引用资源。"""
+    clear_wininet_cache((".xml",) if only_xml else (".swf", ".xml"))
+    names = collect_mod_resource_names(only_xml)
+    if names:
+        # 兜底：按文件名删 INetCache\IE 下的缓存文件（含 Server[1].xml 这类重名变体）
+        try:
+            cache_root = Path(environ["localappdata"]) / "Microsoft" / "Windows" / "INetCache" / "IE"
+            if cache_root.is_dir():
+                targets = {n.lower() for n in names}
+                for root, _dirs, files in walk(cache_root):
+                    for fn in files:
+                        m = re.fullmatch(r"(.+?)(\[\d+\])?(\.[a-z0-9]+)", fn.lower())
+                        if m and f"{m.group(1)}{m.group(3)}" in targets:
+                            try:
+                                (Path(root) / fn).unlink()
+                            except Exception:
+                                pass
+        except Exception:
+            pass
+    clear_fallback_cache()
 
 
 # ---------------------------------------------------------------------------
@@ -382,28 +459,34 @@ class InjectHandler(BaseHTTPRequestHandler):
         边从文件读取边写出，避免大 swf 整块 read_bytes 读入内存。
         delay>0 时每块间隔 delay 秒，使客户端加载进度渐进而非瞬间跳变。"""
         try:
+            fp = path.open("rb")
             size = path.stat().st_size
         except OSError:
             self.send_response(404)
             self.end_headers()
             return
-        self.send_response(200)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(size))
-        self.send_header("Cache-Control", "max-age=2592000")
-        self.end_headers()
         try:
-            with path.open("rb") as fp:
-                while True:
-                    chunk = fp.read(chunk_size)
-                    if not chunk:
-                        break
-                    self.wfile.write(chunk)
-                    if delay > 0:
-                        time.sleep(delay)
+            head = fp.read(2)
+            fp.seek(0)
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(size))
+            if head == b"\x1f\x8b":  # 历史缓存可能存了上游 gzip 原字节，补回编码头（否则 Flash 按明文解析失败）
+                self.send_header("Content-Encoding", "gzip")
+            self.send_header("Cache-Control", "max-age=2592000")
+            self.end_headers()
+            while True:
+                chunk = fp.read(chunk_size)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                if delay > 0:
+                    time.sleep(delay)
         except OSError:
             # 客户端中途断开：静默结束
             pass
+        finally:
+            fp.close()
 
     def dispatch(self):
         # 代理请求行为绝对 URI（http://host/path?query）→ 拆出目标域名与路径
@@ -746,6 +829,7 @@ class InjectHandler(BaseHTTPRequestHandler):
         # 透传客户端条件请求头：让上游能回 304（刷新时直接走 Flash 缓存，对标浏览器秒开）
         cond_headers = {k: v for k, v in self.headers.items()
                         if k.lower() in ("if-none-match", "if-modified-since")}
+        cond_headers["Accept-Encoding"] = "identity"  # 上游不压缩：回退缓存存明文，本地命中可直接返回（否则 gzip 字节被当明文）
         primary, secondary = (parallel_base, upstream_base) if prefer_parallel else (upstream_base, parallel_base)
         last_official = None  # 官服响应（含 0 字节），仅 fallback 双空兜底用
         resp = source = None

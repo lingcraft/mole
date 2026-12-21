@@ -31,7 +31,7 @@ from packaging.version import parse
 from pyamf import sol
 from client import Client
 from bridge import (start_bridge, set_upstream, injector_url, push_cmd, set_response_handler,
-                    official_host, parallel_host, clear_resource_cache)
+                    official_host, parallel_host, clear_resource_cache, add_mole_cache_hosts)
 from ctypes import windll, c_void_p
 from re import fullmatch, search, sub
 from loguru import logger
@@ -135,6 +135,7 @@ node_dict = {
     "备用节点": "mole-sub.61player.com",
     "特殊节点": "175.178.55.57"
 }
+add_mole_cache_hosts(*node_dict.values())  # 清 WinINet 缓存时把各节点 host 也纳入白名单
 # 版本文件地址
 version_url = "https://raw.githubusercontent.com/lingcraft/mole/master/pyproject.toml"
 # 链接加速前缀
@@ -225,6 +226,17 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             self.config.read(config, encoding="utf-8")
         with open(path("pyproject.toml"), "rb") as file:  # 获取版本
             self.version = load(file)["project"]["version"]
+        # 版本更新后首次启动：先清一次 Flash swf/xml 缓存，避免旧资源导致主界面/游戏加载异常
+        version = self.config.get("Settings", "version", fallback=None)
+        try:
+            updated = version is None or parse(self.version) > parse(version)
+        except Exception:
+            updated = True
+        if updated:
+            logger.info(f"[cache] 版本更新（{version} -> {self.version}），清理缓存")
+            clear_resource_cache()
+        if version != self.version:
+            self.save("version", self.version)
         self.load_sol_data()  # 获取登录信息、好友信息
         # 界面主区域设置
         set_upstream(server_dict[self.server].replace("$node", node_dict[self.node]))
